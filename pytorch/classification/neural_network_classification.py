@@ -1,0 +1,267 @@
+import pandas as pd
+import matplotlib.pyplot as plt
+import sklearn
+from sklearn.datasets import make_circles
+from sklearn.model_selection import train_test_split
+import torch
+from torch import nn
+
+import requests
+from pathlib import Path
+
+
+# get data
+
+n_samples = 1000
+
+X, y = make_circles(n_samples,
+                    noise=0.03,
+                    random_state=42)
+
+print(len(X), len(y))
+
+print(f"First 5 samples of X\n: {X[:5]}")
+print(f"First 5 samples of y: {y[:5]}")
+
+circles = pd.DataFrame({"X1": X[:,0], 
+                        "X2": X[:, 1],
+                        "label": y})
+
+print(circles.head(10))
+
+plt.scatter(x=X[:, 0],
+            y=X[:, 1],
+            c=y,
+            cmap=plt.cm.RdYlBu)
+
+print(X.shape, y.shape)
+
+X_sample = X[0]
+y_sample = y[0]
+
+print(f"Values for one sample of X: {X_sample} and the same for y: {y_sample}")
+print(f"Shape for one sample of X: {X_sample.shape} and the same for y: {y_sample.shape}")
+
+# turn data into tensors
+
+X = torch.from_numpy(X).type(torch.float)
+y = torch.from_numpy(y).type(torch.float)
+
+# split data into training/test
+
+X_train, X_test, y_train, y_test = train_test_split(X,
+                                                    y,
+                                                    test_size=0.2,
+                                                    random_state=42)
+
+print(len(X_train), len(X_test))
+print(X_train)
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+
+class CircleModelV0(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+        # 2 linear layers capable of handling the shape of our data
+
+        self.layer_1 = nn.Linear(in_features=2, out_features=5) # takes in 2 features and upscales to 5 features
+        self.layer_2 = nn.Linear(in_features=5, out_features=1) # takes in 5 features and outputs 1
+
+    def forward(self, x):
+        return self.layer_2(self.layer_1(x))
+
+
+model_0 = CircleModelV0().to(device)
+print(model_0)
+
+model_0 = nn.Sequential(
+    nn.Linear(in_features=2, out_features=5),
+    nn.Linear(in_features=5, out_features=1)
+).to(device)
+
+with torch.inference_mode():
+    untrained_preds = model_0(X_test.to(device))
+
+print(f"length of preds: {len(untrained_preds)} | shape: {untrained_preds.shape}")
+print(f"length of test samples: {len(X_test)} | shape: {X_test.shape}")
+print(f"first 10 preds:\n {untrained_preds[:10]}")
+print(f"first 10 labels:\n {y_test[:10]}")
+
+# select loss function
+loss_fn = nn.BCEWithLogitsLoss() # has sigmoid activation function built-in, as opposed to regular BCELoss
+
+# select optimizer
+optimizer = torch.optim.SGD(params=model_0.parameters(),
+                            lr=0.1)
+
+# calculate accuracy - out of 100 examples, what percentage does our model get right?
+
+def accuracy_fn(y_true, y_pred):
+    correct = torch.eq(y_true, y_pred).sum().item()
+    acc = (correct/len(y_pred)) * 100
+
+    return acc
+
+
+# get raw logits
+with torch.inference_mode():
+    y_logits = model_0(X_test.to(device))[:5]
+print(y_logits)
+
+# turn logits into prediction probabilities
+y_pred_probs = torch.sigmoid(y_logits)
+print(y_pred_probs)
+
+# turn prediction probabilities into prediction labels
+y_preds = torch.round(y_pred_probs)
+
+# get rid of extra dimension
+y_preds = y_preds.squeeze()
+
+torch.manual_seed(42)
+torch.cuda.manual_seed(42)
+
+# set number of epochs
+epochs = 100
+
+# put data on target device
+X_train, y_train = X_train.to(device), y_train.to(device)
+X_test, y_test = X_test.to(device), y_test.to(device)
+
+for epoch in range(epochs):
+
+    # activate training mode
+    model_0.train()
+
+    # forward pass
+    y_logits = model_0(X_train).squeeze()
+    y_pred = torch.round(torch.sigmoid(y_logits)) # turn logits into pred probs into pred labels
+
+    # calculate loss/accuracy
+    loss = loss_fn( y_logits,
+                    y_train)
+
+    acc = accuracy_fn(y_true=y_train,
+                        y_pred=y_pred)
+
+    # zero the optimizer
+    optimizer.zero_grad()
+
+    # backpropagation
+    loss.backward()
+
+    # optimizer step
+    optimizer.step()
+
+    model_0.eval()
+    with torch.inference_mode():
+
+        # forward pass
+        test_logits = model_0(X_test).squeeze()
+        test_pred = torch.round(torch.sigmoid(test_logits))
+
+        # calculate loss
+        test_loss = loss_fn(test_logits,
+                            y_test)
+
+        test_acc = accuracy_fn(y_true=y_test,
+                                y_pred=test_pred)
+
+
+    if epoch % 10 == 0:
+        print(f"Epoch: {epoch} | Loss: {loss:.5f} | Acc: {acc:.2f}% | Test loss: {test_loss:.5f} | Test acc: {test_acc:.2f}%")
+
+
+# visualize predictions to analyze
+
+#download helper functions from Learn Pytorch Repo
+if Path("helper_functions.py").is_file():
+    print("helper_functions already present, skipping download")
+else:
+    print("Downloading helper functions!")
+    request = requests.get("https://raw.githubusercontent.com/mrdbourke/pytorch-deep-learning/refs/heads/main/helper_functions.py")
+    with open("helper_functions.py", "wb") as f:
+        f.write(request.content)
+
+from helper_functions import plot_predictions, plot_decision_boundary
+
+plt.figure(figsize=(12,6))
+plt.subplot(1, 2, 1)
+plt.title("Train")
+plot_decision_boundary(model_0, X_train, y_train)
+plt.subplot(1, 2, 2)
+plt.title("Test")
+plot_decision_boundary(model_0, X_test, y_test)
+
+# improving a model
+# you can add more layers
+# add more hidden units (changing the shape of the intermediary layers)
+# fit for longer (more epochs)
+# changing the activation functions
+# change the learning rate
+# change the loss function
+
+class CircleModelV1(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer_1 = nn.Linear(in_features=2, out_features=10)
+        self.layer_2 = nn.Linear(in_features=10, out_features=10)
+        self.layer_3 = nn.Linear(in_features=10, out_features=1)
+
+    def forward(self, x):
+        # z = self.layer_1(x)
+        # z = self.layer_2(z)
+        # z = self.layer_3(z)
+        return self.layer_3(self.layer_2(self.layer_1(x)))
+
+model_1 = CircleModelV1().to(device)
+
+# select loss function
+loss_fn = nn.BCEWithLogitsLoss() # has sigmoid activation function built-in, as opposed to regular BCELoss
+
+# select optimizer
+optimizer = torch.optim.SGD(params=model_1.parameters(),
+                            lr=0.1)
+
+# set number of epochs
+epochs = 1000
+
+# put data on target device
+X_train, y_train = X_train.to(device), y_train.to(device)
+X_test, y_test = X_test.to(device), y_test.to(device)
+
+
+for epoch in range(epochs):
+    model_1.train()
+    y_logits = model_1(X_train).squeeze()
+    y_pred = torch.round(torch.sigmoid(y_logits))
+
+    loss = loss_fn(y_logits, y_train)
+
+    acc = accuracy_fn(y_true=y_train,
+                        y_pred=y_pred)
+
+    optimizer.zero_grad()
+
+    loss.backward()
+
+    optimizer.step()
+
+    model_1.eval()
+    with torch.inference_mode():
+        # forward pass
+
+        test_logits = model_1(X_test).squeeze()
+        test_pred = torch.round(torch.sigmoid(test_logits))
+
+        # calc loss
+
+        test_loss = loss_fn(test_logits,
+                            y_test)
+
+        test_acc = accuracy_fn(y_true=y_test,
+                                y_pred=test_pred)
+
+    if epoch % 100 == 0:
+        print(f"Epoch: {epoch} | Loss: {loss:.5f} | Acc: {acc:.2f}% | Test Loss: {test_loss:.5f} | Test Acc: {test_acc:.2f}%")
