@@ -186,14 +186,6 @@ else:
 
 from helper_functions import plot_predictions, plot_decision_boundary
 
-plt.figure(figsize=(12,6))
-plt.subplot(1, 2, 1)
-plt.title("Train")
-plot_decision_boundary(model_0, X_train, y_train)
-plt.subplot(1, 2, 2)
-plt.title("Test")
-plot_decision_boundary(model_0, X_test, y_test)
-
 # improving a model
 # you can add more layers
 # add more hidden units (changing the shape of the intermediary layers)
@@ -265,3 +257,130 @@ for epoch in range(epochs):
 
     if epoch % 100 == 0:
         print(f"Epoch: {epoch} | Loss: {loss:.5f} | Acc: {acc:.2f}% | Test Loss: {test_loss:.5f} | Test Acc: {test_acc:.2f}%")
+
+
+weight = 0.7
+bias = 0.3
+start = 0
+end = 1
+step = 0.01
+
+X_regression = torch.arange(start,end,step).unsqueeze(dim=1)
+y_regression = weight * X_regression + bias
+
+train_split = int(0.8 * len(X_regression))
+X_train_regression, y_train_regression = X_regression[:train_split], y_regression[:train_split]
+X_test_regression, y_test_regression = X_regression[train_split:], y_regression[train_split:]
+
+
+model_2 = nn.Sequential(
+    nn.Linear(in_features=1, out_features=10),
+    nn.Linear(in_features=10, out_features=10),
+    nn.Linear(in_features=10, out_features=1)
+).to(device)
+
+loss_fn = nn.L1Loss()
+optimizer = torch.optim.SGD(model_2.parameters(), 
+                            lr=0.1)
+
+torch.manual_seed(42)
+torch.cuda.manual_seed(42)
+
+epochs = 1000
+
+X_train_regression = X_train_regression.to(device)
+y_train_regression = y_train_regression.to(device)
+X_test_regression = X_test_regression.to(device)
+y_test_regression = y_test_regression.to(device)
+
+for epoch in range(epochs):
+    y_pred = model_2(X_train_regression)
+    loss = loss_fn(y_pred, y_train_regression)
+    optimizer.zero_grad()
+
+    loss.backward()
+    optimizer.step()
+
+    model_2.eval()
+    with torch.inference_mode():
+        test_pred = model_2(X_test_regression)
+        test_loss = loss_fn(test_pred, y_test_regression)
+
+    if epoch % 100 == 0:
+        print(f"Epoch: {epoch} | Loss: {loss} | Test Loss: {test_loss}")
+
+# plot_predictions(train_data=X_train_regression.cpu(),
+#                 train_labels=y_train_regression.cpu(),
+#                 test_data=X_test_regression.cpu(),
+#                 test_labels=y_test_regression.cpu(),
+#                 predictions = test_pred.cpu())
+
+
+
+# building a model with nonlinearity
+class CircleModelV2(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer_1 = nn.Linear(in_features=2, out_features=10)
+        self.layer_2 = nn.Linear(in_features=10, out_features=10)
+        self.layer_3 = nn.Linear(in_features=10, out_features=1)
+        self.relu = nn.ReLU()
+
+    def forward(self, x):
+        # where do we put relu, the nonlinear activation function?
+        return self.layer_3(self.relu(self.layer_2(self.relu(self.layer_1(x)))))
+
+model_3 = CircleModelV2().to(device)
+
+epochs = 1000
+
+# select loss function
+loss_fn = nn.BCEWithLogitsLoss() # has sigmoid activation function built-in, as opposed to regular BCELoss
+
+# select optimizer
+optimizer = torch.optim.SGD(params=model_3.parameters(),
+                            lr=0.1)
+
+for epoch in range(epochs):
+    model_3.train()
+    y_logits = model_3(X_train).squeeze()
+    y_pred = torch.round(torch.sigmoid(y_logits))
+
+    loss = loss_fn(y_logits, y_train)
+
+    acc = accuracy_fn(y_true=y_train,
+                        y_pred=y_pred)
+
+    optimizer.zero_grad()
+
+    loss.backward()
+
+    optimizer.step()
+
+    model_3.eval()
+    with torch.inference_mode():
+        # forward pass
+
+        test_logits = model_3(X_test).squeeze()
+        test_pred = torch.round(torch.sigmoid(test_logits))
+
+        # calc loss
+
+        test_loss = loss_fn(test_logits,
+                            y_test)
+
+        test_acc = accuracy_fn(y_true=y_test,
+                                y_pred=test_pred)
+
+    if epoch % 100 == 0:
+        print(f"Epoch: {epoch} | Loss: {loss:.5f} | Acc: {acc:.2f}% | Test Loss: {test_loss:.5f} | Test Acc: {test_acc:.2f}%")
+
+plt.figure(figsize=(12,6))
+plt.subplot(1, 2, 1)
+plt.title("Train")
+plot_decision_boundary(model_3, X_train, y_train)
+plt.subplot(1, 2, 2)
+plt.title("Test")
+plot_decision_boundary(model_3, X_test, y_test)
+
+plt.show()
